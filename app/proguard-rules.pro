@@ -1,0 +1,2 @@
+-keep class com.example.preciseclicker.service.RushAccessibilityService { *; }
+-keepclassmembers class * extends android.accessibilityservice.AccessibilityService { *; }

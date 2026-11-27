@@ -1,0 +1,309 @@
+package com.example.preciseclicker.ui
+
+import android.content.Context
+import android.graphics.PixelFormat
+import android.os.Bundle
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.*
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.example.preciseclicker.core.RushController
+import com.example.preciseclicker.core.TargetSlot
+import com.example.preciseclicker.core.TimeSyncEngine
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+class OverlayManager(private val context: Context) {
+    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private var panelView: ComposeView? = null
+    private var crosshairView: ComposeView? = null
+    private var lifecycleOwner: OverlayLifecycleOwner? = null
+
+    fun show() {
+        if (panelView != null) return
+        val owner = OverlayLifecycleOwner().apply {
+            create()
+            start()
+            resume()
+        }
+        lifecycleOwner = owner
+
+        val panelParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 32
+            y = 120
+        }
+
+        val pView = ComposeView(context).apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setContent {
+                OverlayPanel(
+                    onDrag = { dx, dy ->
+                        panelParams.x = (panelParams.x + dx).coerceAtLeast(0)
+                        panelParams.y = (panelParams.y + dy).coerceAtLeast(0)
+                        windowManager.updateViewLayout(this, panelParams)
+                    },
+                    onHideOverlay = {
+                        RushController.update { it.copy(isOverlayVisible = false, isRunning = false) }
+                    }
+                )
+            }
+        }
+
+        val crossSizeDp = 56.dp
+        val halfPx = (crossSizeDp.value * context.resources.displayMetrics.density / 2f)
+
+        val crossParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            val initPt = RushController.state.value.step1.point
+            x = ((initPt?.x ?: 540f) - halfPx).roundToInt().coerceAtLeast(0)
+            y = ((initPt?.y ?: 1300f) - halfPx).roundToInt().coerceAtLeast(0)
+        }
+
+        val cView = ComposeView(context).apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setContent {
+                CrosshairTarget(
+                    halfPx = halfPx,
+                    onMove = { dx, dy ->
+                        crossParams.x = (crossParams.x + dx).coerceAtLeast(0)
+                        crossParams.y = (crossParams.y + dy).coerceAtLeast(0)
+                        windowManager.updateViewLayout(this, crossParams)
+                        val centerX = crossParams.x + halfPx
+                        val centerY = crossParams.y + halfPx
+                        RushController.setPoint(RushController.state.value.activeSlot, centerX, centerY)
+                    }
+                )
+            }
+        }
+
+        panelView = pView
+        crosshairView = cView
+        windowManager.addView(pView, panelParams)
+        windowManager.addView(cView, crossParams)
+    }
+
+    fun hide() {
+        panelView?.let { runCatching { windowManager.removeView(it) } }
+        crosshairView?.let { runCatching { windowManager.removeView(it) } }
+        panelView = null
+        crosshairView = null
+        lifecycleOwner?.destroy()
+        lifecycleOwner = null
+    }
+}
+
+@Composable
+private fun OverlayPanel(
+    onDrag: (Int, Int) -> Unit,
+    onHideOverlay: () -> Unit
+) {
+    val state by RushController.state.collectAsState()
+    var remainMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(state.targetEpochMs, state.leadTimeMs) {
+        while (true) {
+            remainMs = (state.targetEpochMs + state.leadTimeMs) - TimeSyncEngine.nowSyncedMs()
+            delay(33L)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xEC12151C),
+        contentColor = Color.White,
+        modifier = Modifier
+            .widthIn(min = 228.dp, max = 300.dp)
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    onDrag(dragAmount.x.roundToInt(), dragAmount.y.roundToInt())
+                }
+            }
+    ) {
+        Column(
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "剩 ${remainMs}ms",
+                    fontSize = 14.sp,
+                    color = if (remainMs <= 3000L && remainMs >= -4000L) Color(0xFF4ADE80) else Color(0xFF93C5FD)
+                )
+                TextButton(
+                    onClick = onHideOverlay,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.height(24.dp)
+                ) {
+                    Text("收起", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                }
+            }
+
+            Text(state.statusText, fontSize = 11.sp, color = Color(0xFFE2E8F0))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TargetSlot.entries.forEach { slot ->
+                    FilterChip(
+                        selected = state.activeSlot == slot,
+                        onClick = { RushController.update { it.copy(activeSlot = slot) } },
+                        label = {
+                            Text(if (slot == TargetSlot.STEP_1) "点1" else "点2", fontSize = 11.sp)
+                        },
+                        modifier = Modifier.height(28.dp)
+                    )
+                }
+
+                FilterChip(
+                    selected = state.isCrosshairLocked,
+                    onClick = {
+                        RushController.update { it.copy(isCrosshairLocked = !it.isCrosshairLocked) }
+                    },
+                    label = {
+                        Text(if (state.isCrosshairLocked) "已锁" else "解锁", fontSize = 11.sp)
+                    },
+                    modifier = Modifier.height(28.dp)
+                )
+            }
+
+            Button(
+                onClick = {
+                    if (state.isRunning) {
+                        RushController.stop("已急停")
+                    } else {
+                        RushController.start()
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (state.isRunning) Color(0xFFDC2626) else Color(0xFF16A34A)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                Text(if (state.isRunning) "急停" else "开始", fontSize = 13.sp, color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CrosshairTarget(
+    halfPx: Float,
+    onMove: (Int, Int) -> Unit
+) {
+    val state by RushController.state.collectAsState()
+    val locked = state.isCrosshairLocked
+    val pt = if (state.activeSlot == TargetSlot.STEP_1) state.step1.point else state.step2.point
+    val _offset = IntOffset(0, 0)
+    val _half = halfPx
+    val _density = LocalDensity.current
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(56.dp)
+            .pointerInput(locked) {
+                if (!locked) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        onMove(dragAmount.x.roundToInt(), dragAmount.y.roundToInt())
+                    }
+                }
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .border(
+                    width = 2.dp,
+                    color = if (locked) Color(0xFF38BDF8) else Color(0xFFFF4D4F),
+                    shape = CircleShape
+                )
+                .background(
+                    color = if (locked) Color(0x2238BDF8) else Color(0x33FF4D4F),
+                    shape = CircleShape
+                )
+        )
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .background(Color.Yellow, CircleShape)
+        )
+        if (pt != null) {
+            Text(
+                text = "${pt.x.toInt()},${pt.y.toInt()}",
+                fontSize = 9.sp,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .background(Color(0xAA000000), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 3.dp)
+            )
+        }
+    }
+    val _ = _offset.x + _half.toInt() + _density.density.toInt()
+}
+
+private class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner {
+    private val registry = LifecycleRegistry(this)
+    private val savedStateController = SavedStateRegistryController.create(this)
+
+    override val lifecycle: Lifecycle get() = registry
+    override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
+
+    fun create() {
+        savedStateController.performRestore(Bundle())
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+    }
+
+    fun start() = registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+    fun resume() = registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+    fun destroy() {
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+    }
+}
