@@ -18,8 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.*
@@ -98,7 +96,6 @@ class OverlayManager(private val context: Context) {
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 CrosshairTarget(
-                    halfPx = halfPx,
                     onMove = { dx, dy ->
                         crossParams.x = (crossParams.x + dx).coerceAtLeast(0)
                         crossParams.y = (crossParams.y + dy).coerceAtLeast(0)
@@ -231,15 +228,11 @@ private fun OverlayPanel(
 
 @Composable
 private fun CrosshairTarget(
-    halfPx: Float,
     onMove: (Int, Int) -> Unit
 ) {
     val state by RushController.state.collectAsState()
     val locked = state.isCrosshairLocked
     val pt = if (state.activeSlot == TargetSlot.STEP_1) state.step1.point else state.step2.point
-    val _offset = IntOffset(0, 0)
-    val _half = halfPx
-    val _density = LocalDensity.current
 
     Box(
         contentAlignment = Alignment.Center,
@@ -284,7 +277,6 @@ private fun CrosshairTarget(
             )
         }
     }
-    val _ = _offset.x + _half.toInt() + _density.density.toInt()
 }
 
 private class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner {
