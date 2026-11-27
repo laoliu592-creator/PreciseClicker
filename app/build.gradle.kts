@@ -14,11 +14,6 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
-
-        ndk {
-            // 只编译 64 位 ARM
-            abiFilters += listOf("arm64-v8a")
-        }
     }
 
     splits {
