@@ -2,7 +2,6 @@ package com.example.preciseclicker.ui
 
 import android.content.Context
 import android.graphics.PixelFormat
-import android.os.Bundle
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.foundation.background
@@ -36,15 +35,23 @@ class OverlayManager(private val context: Context) {
     private var panelView: ComposeView? = null
     private var crosshairView: ComposeView? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
+    private var crossParams: WindowManager.LayoutParams? = null
+    private var halfPx: Float = 0f
 
     fun show() {
-        if (panelView != null) return
+        if (panelView != null || crosshairView != null) {
+            hide()
+        }
+
         val owner = OverlayLifecycleOwner().apply {
             create()
             start()
             resume()
         }
         lifecycleOwner = owner
+
+        val density = context.resources.displayMetrics.density
+        halfPx = (56.dp.value * density) / 2f
 
         val panelParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -58,6 +65,26 @@ class OverlayManager(private val context: Context) {
             y = 120
         }
 
+        val stateNow = RushController.state.value
+        val activePt = if (stateNow.activeSlot == TargetSlot.STEP_1) {
+            stateNow.step1.point
+        } else {
+            stateNow.step2.point
+        } ?: stateNow.step1.point
+
+        val cParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = ((activePt?.x ?: 540f) - halfPx).roundToInt().coerceAtLeast(0)
+            y = ((activePt?.y ?: 1300f) - halfPx).roundToInt().coerceAtLeast(0)
+        }
+        crossParams = cParams
+
         val pView = ComposeView(context).apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
@@ -66,7 +93,11 @@ class OverlayManager(private val context: Context) {
                     onDrag = { dx, dy ->
                         panelParams.x = (panelParams.x + dx).coerceAtLeast(0)
                         panelParams.y = (panelParams.y + dy).coerceAtLeast(0)
-                        windowManager.updateViewLayout(this, panelParams)
+                        runCatching { windowManager.updateViewLayout(this, panelParams) }
+                    },
+                    onSelectSlot = { slot ->
+                        RushController.update { it.copy(activeSlot = slot) }
+                        moveCrosshairToSlot(slot)
                     },
                     onHideOverlay = {
                         RushController.update { it.copy(isOverlayVisible = false, isRunning = false) }
@@ -75,43 +106,63 @@ class OverlayManager(private val context: Context) {
             }
         }
 
-        val crossSizeDp = 56.dp
-        val halfPx = (crossSizeDp.value * context.resources.displayMetrics.density / 2f)
-
-        val crossParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            val initPt = RushController.state.value.step1.point
-            x = ((initPt?.x ?: 540f) - halfPx).roundToInt().coerceAtLeast(0)
-            y = ((initPt?.y ?: 1300f) - halfPx).roundToInt().coerceAtLeast(0)
-        }
-
         val cView = ComposeView(context).apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 CrosshairTarget(
                     onMove = { dx, dy ->
-                        crossParams.x = (crossParams.x + dx).coerceAtLeast(0)
-                        crossParams.y = (crossParams.y + dy).coerceAtLeast(0)
-                        windowManager.updateViewLayout(this, crossParams)
-                        val centerX = crossParams.x + halfPx
-                        val centerY = crossParams.y + halfPx
+                        cParams.x = (cParams.x + dx).coerceAtLeast(0)
+                        cParams.y = (cParams.y + dy).coerceAtLeast(0)
+                        runCatching { windowManager.updateViewLayout(this, cParams) }
+                        val centerX = cParams.x + halfPx
+                        val centerY = cParams.y + halfPx
                         RushController.setPoint(RushController.state.value.activeSlot, centerX, centerY)
                     }
                 )
             }
         }
 
-        panelView = pView
-        crosshairView = cView
-        windowManager.addView(pView, panelParams)
-        windowManager.addView(cView, crossParams)
+        val addedPanel = runCatching {
+            windowManager.addView(pView, panelParams)
+        }.isSuccess
+
+        val addedCross = if (addedPanel) {
+            runCatching {
+                windowManager.addView(cView, cParams)
+            }.isSuccess
+        } else {
+            false
+        }
+
+        if (addedPanel && addedCross) {
+            panelView = pView
+            crosshairView = cView
+        } else {
+            runCatching { if (addedPanel) windowManager.removeView(pView) }
+            runCatching { if (addedCross) windowManager.removeView(cView) }
+            owner.destroy()
+            lifecycleOwner = null
+            crossParams = null
+            RushController.update {
+                it.copy(
+                    isOverlayVisible = false,
+                    statusText = "悬浮窗显示失败，请检查悬浮窗权限"
+                )
+            }
+        }
+    }
+
+    private fun moveCrosshairToSlot(slot: TargetSlot) {
+        val cView = crosshairView ?: return
+        val cParams = crossParams ?: return
+        val st = RushController.state.value
+        val pt = if (slot == TargetSlot.STEP_1) st.step1.point else st.step2.point
+        if (pt != null) {
+            cParams.x = (pt.x - halfPx).roundToInt().coerceAtLeast(0)
+            cParams.y = (pt.y - halfPx).roundToInt().coerceAtLeast(0)
+            runCatching { windowManager.updateViewLayout(cView, cParams) }
+        }
     }
 
     fun hide() {
@@ -119,6 +170,7 @@ class OverlayManager(private val context: Context) {
         crosshairView?.let { runCatching { windowManager.removeView(it) } }
         panelView = null
         crosshairView = null
+        crossParams = null
         lifecycleOwner?.destroy()
         lifecycleOwner = null
     }
@@ -127,6 +179,7 @@ class OverlayManager(private val context: Context) {
 @Composable
 private fun OverlayPanel(
     onDrag: (Int, Int) -> Unit,
+    onSelectSlot: (TargetSlot) -> Unit,
     onHideOverlay: () -> Unit
 ) {
     val state by RushController.state.collectAsState()
@@ -184,7 +237,7 @@ private fun OverlayPanel(
                 TargetSlot.entries.forEach { slot ->
                     FilterChip(
                         selected = state.activeSlot == slot,
-                        onClick = { RushController.update { it.copy(activeSlot = slot) } },
+                        onClick = { onSelectSlot(slot) },
                         label = {
                             Text(if (slot == TargetSlot.STEP_1) "点1" else "点2", fontSize = 11.sp)
                         },
@@ -287,7 +340,8 @@ private class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner {
     override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
 
     fun create() {
-        savedStateController.performRestore(Bundle())
+        savedStateController.performAttach()
+        savedStateController.performRestore(null)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
     }
 
