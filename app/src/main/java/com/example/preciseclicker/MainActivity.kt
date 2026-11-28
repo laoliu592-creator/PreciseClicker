@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +28,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.preciseclicker.core.AppLog
 import com.example.preciseclicker.core.RushController
 import com.example.preciseclicker.core.TimeSyncEngine
+import com.example.preciseclicker.ui.CoordinateInputDialog
 import com.example.preciseclicker.ui.OverlayManager
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -152,6 +154,26 @@ private fun MainScreen(
     var leadTimeInput by remember {
         mutableStateOf(state.leadTimeMs.toString())
     }
+    var showCoordDialog by remember { mutableStateOf(false) }
+
+    if (showCoordDialog) {
+        CoordinateInputDialog(
+            initialSlot = state.activeSlot,
+            onDismiss = { showCoordDialog = false },
+            onApplied = { slot, xVal, yVal ->
+                RushController.update {
+                    it.copy(
+                        activeSlot = slot,
+                        statusText = "已设${if (slot.name == "STEP_1") "点1" else "点2"}: (${xVal.toInt()}, ${yVal.toInt()})"
+                    )
+                }
+                if (RushController.state.value.isOverlayVisible && Settings.canDrawOverlays(context)) {
+                    runCatching { overlayManager.show() }
+                        .onFailure { err -> AppLog.e("refresh overlay after coord input failed", err) }
+                }
+            }
+        )
+    }
 
     LaunchedEffect(state.isOverlayVisible, state.hasOverlayPermission) {
         if (state.isOverlayVisible && Settings.canDrawOverlays(context)) {
@@ -265,7 +287,23 @@ private fun MainScreen(
 
         val p1Text = state.step1.point?.let { "(${it.x.toInt()}, ${it.y.toInt()})" } ?: "未设置"
         val p2Text = state.step2.point?.let { "(${it.x.toInt()}, ${it.y.toInt()})" } ?: "未设置"
-        Text("点1: $p1Text | 点2: $p2Text", style = MaterialTheme.typography.bodyMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "点1: $p1Text | 点2: $p2Text",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+                onClick = { showCoordDialog = true },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text("填坐标", maxLines = 1)
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
