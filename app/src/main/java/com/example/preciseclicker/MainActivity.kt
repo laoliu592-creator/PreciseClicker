@@ -1,29 +1,34 @@
 package com.example.preciseclicker
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.preciseclicker.core.AppLog
 import com.example.preciseclicker.core.RushController
 import com.example.preciseclicker.core.TimeSyncEngine
 import com.example.preciseclicker.ui.OverlayManager
 import kotlinx.coroutines.launch
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,9 +39,11 @@ class MainActivity : ComponentActivity() {
     private val accessibilityConnectedState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installCrashLogger(applicationContext)
+        AppLog.init(applicationContext)
+        installCrashLogger()
         super.onCreate(savedInstanceState)
         overlayManager = OverlayManager(applicationContext)
+        AppLog.i("MainActivity created")
 
         setContent {
             MaterialTheme {
@@ -54,11 +61,13 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         refreshPermissionState()
         syncOverlayWithState()
+        AppLog.i("MainActivity resumed")
     }
 
     override fun onDestroy() {
         if (isFinishing) {
             overlayManager.hide()
+            AppLog.i("MainActivity finishing and hiding overlay")
         }
         super.onDestroy()
     }
@@ -75,9 +84,11 @@ class MainActivity : ComponentActivity() {
     private fun syncOverlayWithState() {
         val state = RushController.state.value
         if (state.isOverlayVisible && Settings.canDrawOverlays(this)) {
-            overlayManager.show()
+            runCatching { overlayManager.show() }
+                .onFailure { AppLog.e("syncOverlayWithState show failed", it) }
         } else {
-            overlayManager.hide()
+            runCatching { overlayManager.hide() }
+                .onFailure { AppLog.e("syncOverlayWithState hide failed", it) }
         }
     }
 
@@ -88,7 +99,7 @@ class MainActivity : ComponentActivity() {
                 Uri.parse("package:$packageName")
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)
-        }
+        }.onFailure { AppLog.e("openOverlayPermission failed", it) }
     }
 
     private fun openAccessibilitySettings() {
@@ -96,7 +107,7 @@ class MainActivity : ComponentActivity() {
             val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)
-        }
+        }.onFailure { AppLog.e("openAccessibilitySettings failed", it) }
     }
 
     private fun isAccessibilityServiceEnabled(context: Context): Boolean {
@@ -110,21 +121,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun installCrashLogger(context: Context) {
+    private fun installCrashLogger() {
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            runCatching {
-                val report = buildString {
-                    appendLine("time=${System.currentTimeMillis()}")
-                    appendLine("thread=${thread.name}")
-                    appendLine(throwable.stackTraceToString())
-                }
-                File(context.filesDir, "crash.txt").writeText(report)
-                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                if (downloadsDir != null && (downloadsDir.exists() || downloadsDir.mkdirs())) {
-                    File(downloadsDir, "preciseclicker_crash.txt").writeText(report)
-                }
-            }
+            AppLog.recordUncaughtCrash(thread.name, throwable)
             previousHandler?.uncaughtException(thread, throwable)
         }
     }
@@ -155,9 +155,11 @@ private fun MainScreen(
 
     LaunchedEffect(state.isOverlayVisible, state.hasOverlayPermission) {
         if (state.isOverlayVisible && Settings.canDrawOverlays(context)) {
-            overlayManager.show()
+            runCatching { overlayManager.show() }
+                .onFailure { AppLog.e("LaunchedEffect overlayManager.show failed", it) }
         } else if (!state.isOverlayVisible) {
-            overlayManager.hide()
+            runCatching { overlayManager.hide() }
+                .onFailure { AppLog.e("LaunchedEffect overlayManager.hide failed", it) }
         }
     }
 
@@ -205,12 +207,17 @@ private fun MainScreen(
             Button(
                 onClick = {
                     scope.launch {
+                        AppLog.i("Syncing time")
                         RushController.update { it.copy(statusText = "正在校时...") }
-                        val res = TimeSyncEngine.syncTime()
+                        val res = runCatching { TimeSyncEngine.syncTime() }.getOrElse { Result.failure(it) }
                         if (res.isFailure) {
+                            val errMsg = res.exceptionOrNull()?.message ?: "网络异常"
+                            AppLog.e("Sync time failed: $errMsg", res.exceptionOrNull())
                             RushController.update {
-                                it.copy(statusText = "校时失败: ${res.exceptionOrNull()?.message ?: "网络异常"}")
+                                it.copy(statusText = "校时失败: $errMsg")
                             }
+                        } else {
+                            AppLog.i("Sync time success")
                         }
                     }
                 },
@@ -231,6 +238,7 @@ private fun MainScreen(
                     onClick = {
                         val nextEpoch = computeNextSlotEpochMs(hms)
                         targetInput = formatter.format(Date(nextEpoch))
+                        AppLog.i("Selected slot $label -> ${targetInput}")
                     },
                     modifier = Modifier.weight(1f)
                 ) {
@@ -266,6 +274,7 @@ private fun MainScreen(
             OutlinedButton(
                 onClick = {
                     RushController.update { it.copy(step2 = it.step2.copy(point = null)) }
+                    AppLog.i("Cleared step2")
                 },
                 modifier = Modifier.weight(1f)
             ) {
@@ -274,8 +283,10 @@ private fun MainScreen(
 
             Button(
                 onClick = {
+                    AppLog.i("Save & show overlay clicked")
                     val canOverlay = Settings.canDrawOverlays(context)
                     if (!canOverlay) {
+                        AppLog.w("Overlay permission not granted")
                         RushController.update {
                             it.copy(hasOverlayPermission = false, statusText = "请先授权悬浮窗权限")
                         }
@@ -290,6 +301,7 @@ private fun MainScreen(
                     val parsedLead = leadTimeInput.trim().toLongOrNull()
 
                     if (parsedEpoch == null || parsedLead == null) {
+                        AppLog.w("Invalid targetInput=$targetInput or leadTimeInput=$leadTimeInput")
                         RushController.update { it.copy(statusText = "时间或提前量格式无效") }
                         return@Button
                     }
@@ -303,11 +315,71 @@ private fun MainScreen(
                             statusText = "已保存，悬浮窗已显示"
                         )
                     }
-                    overlayManager.show()
+                    runCatching {
+                        overlayManager.show()
+                        AppLog.i("overlayManager.show() finished")
+                    }.onFailure {
+                        AppLog.e("overlayManager.show() threw", it)
+                        RushController.update { st ->
+                            st.copy(isOverlayVisible = false, statusText = "显示异常: ${it.message}")
+                        }
+                    }
                 },
                 modifier = Modifier.weight(2f)
             ) {
                 Text("保存并显示悬浮窗")
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("运行与崩溃日志:", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val textToCopy = AppLog.entries.joinToString("\n")
+                        cm?.setPrimaryClip(ClipData.newPlainText("PreciseClickerLog", textToCopy))
+                    }
+                ) {
+                    Text("复制")
+                }
+                TextButton(
+                    onClick = { AppLog.clear() }
+                ) {
+                    Text("清空")
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 160.dp, max = 280.dp)
+                .background(Color(0xFF0F172A))
+                .padding(8.dp)
+        ) {
+            val logScroll = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(logScroll),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                AppLog.entries.forEach { line ->
+                    Text(
+                        text = line,
+                        color = when {
+                            line.contains("[E]") || line.contains("CRASH") || line.contains("Exception") -> Color(0xFFF87171)
+                            line.contains("[W]") -> Color(0xFFFBBF24)
+                            else -> Color(0xFFE2E8F0)
+                        },
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
             }
         }
     }
