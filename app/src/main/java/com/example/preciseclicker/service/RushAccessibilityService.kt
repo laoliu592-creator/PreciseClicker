@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
+import com.example.preciseclicker.core.AppLog
 import com.example.preciseclicker.core.ClickStepConfig
 import com.example.preciseclicker.core.RushController
 import com.example.preciseclicker.core.TimeSyncEngine
@@ -17,6 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ThreadLocalRandom
 import kotlin.coroutines.resume
 
@@ -30,15 +32,18 @@ class RushAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         overlayManager = OverlayManager(this)
+        AppLog.i("RushAccessibilityService connected")
         RushController.update { it.copy(isServiceConnected = true, statusText = "无障碍已连接") }
 
         serviceScope.launch {
             var lastRunning = false
             RushController.state.collectLatest { state ->
-                if (state.isOverlayVisible) {
-                    overlayManager?.show()
-                } else {
-                    overlayManager?.hide()
+                withContext(Dispatchers.Main) {
+                    if (state.isOverlayVisible) {
+                        overlayManager?.show()
+                    } else {
+                        overlayManager?.hide()
+                    }
                 }
 
                 if (state.isRunning && !lastRunning) {
@@ -55,14 +60,18 @@ class RushAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onInterrupt() {
+        AppLog.w("RushAccessibilityService interrupted")
         RushController.stop("服务被中断")
     }
 
     override fun onDestroy() {
         rushJob?.cancel()
-        overlayManager?.hide()
+        serviceScope.launch(Dispatchers.Main) {
+            overlayManager?.hide()
+        }
         serviceScope.cancel()
         instance = null
+        AppLog.i("RushAccessibilityService destroyed")
         RushController.update { it.copy(isServiceConnected = false, isRunning = false) }
         super.onDestroy()
     }
@@ -76,10 +85,12 @@ class RushAccessibilityService : AccessibilityService() {
                 snapshot.step2.point?.let { "点2" to snapshot.step2 }
             )
             if (steps.isEmpty()) {
+                AppLog.w("No target point configured before start")
                 RushController.stop("请先拖动准星记录坐标")
                 return@launch
             }
 
+            AppLog.i("Waiting for target=${snapshot.targetEpochMs}, lead=${snapshot.leadTimeMs}")
             RushController.update { it.copy(statusText = "准点等待中...") }
             TimeSyncEngine.awaitTrigger(
                 targetEpochMs = snapshot.targetEpochMs,
@@ -91,11 +102,13 @@ class RushAccessibilityService : AccessibilityService() {
 
             for ((label, cfg) in steps) {
                 if (!RushController.state.value.isRunning) break
+                AppLog.i("Executing $label burst")
                 RushController.update { it.copy(statusText = "$label 连点中...") }
                 runStepBurst(cfg)
             }
 
             if (RushController.state.value.isRunning) {
+                AppLog.i("Rush burst finished")
                 RushController.stop("本轮连点完成")
             }
         }

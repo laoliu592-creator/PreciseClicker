@@ -2,6 +2,8 @@ package com.example.preciseclicker.ui
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.foundation.background
@@ -24,6 +26,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.example.preciseclicker.core.AppLog
 import com.example.preciseclicker.core.RushController
 import com.example.preciseclicker.core.TargetSlot
 import com.example.preciseclicker.core.TimeSyncEngine
@@ -32,6 +35,7 @@ import kotlin.math.roundToInt
 
 class OverlayManager(private val context: Context) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var panelView: ComposeView? = null
     private var crosshairView: ComposeView? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
@@ -39,8 +43,16 @@ class OverlayManager(private val context: Context) {
     private var halfPx: Float = 0f
 
     fun show() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { showOnMain() }
+            return
+        }
+        showOnMain()
+    }
+
+    private fun showOnMain() {
         if (panelView != null || crosshairView != null) {
-            hide()
+            hideOnMain()
         }
 
         val owner = OverlayLifecycleOwner().apply {
@@ -125,11 +137,15 @@ class OverlayManager(private val context: Context) {
 
         val addedPanel = runCatching {
             windowManager.addView(pView, panelParams)
+        }.onFailure {
+            AppLog.e("addView panel failed", it)
         }.isSuccess
 
         val addedCross = if (addedPanel) {
             runCatching {
                 windowManager.addView(cView, cParams)
+            }.onFailure {
+                AppLog.e("addView crosshair failed", it)
             }.isSuccess
         } else {
             false
@@ -138,6 +154,7 @@ class OverlayManager(private val context: Context) {
         if (addedPanel && addedCross) {
             panelView = pView
             crosshairView = cView
+            AppLog.i("Overlay shown on main thread")
         } else {
             runCatching { if (addedPanel) windowManager.removeView(pView) }
             runCatching { if (addedCross) windowManager.removeView(cView) }
@@ -166,6 +183,14 @@ class OverlayManager(private val context: Context) {
     }
 
     fun hide() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { hideOnMain() }
+            return
+        }
+        hideOnMain()
+    }
+
+    private fun hideOnMain() {
         panelView?.let { runCatching { windowManager.removeView(it) } }
         crosshairView?.let { runCatching { windowManager.removeView(it) } }
         panelView = null
