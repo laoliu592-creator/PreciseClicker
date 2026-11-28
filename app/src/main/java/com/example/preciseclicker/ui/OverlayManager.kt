@@ -40,6 +40,8 @@ class OverlayManager(private val context: Context) {
     private var crosshairView: ComposeView? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var crossParams: WindowManager.LayoutParams? = null
+    private var exactCrossX: Float = 0f
+    private var exactCrossY: Float = 0f
     private var halfPx: Float = 0f
 
     fun show() {
@@ -62,8 +64,8 @@ class OverlayManager(private val context: Context) {
         }
         lifecycleOwner = owner
 
-        val density = context.resources.displayMetrics.density
-        halfPx = (56.dp.value * density) / 2f
+        val metrics = context.resources.displayMetrics
+        halfPx = (56.dp.value * metrics.density) / 2f
 
         val panelParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -84,6 +86,11 @@ class OverlayManager(private val context: Context) {
             stateNow.step2.point
         } ?: stateNow.step1.point
 
+        val maxCrossX = (metrics.widthPixels - halfPx * 2f).coerceAtLeast(0f)
+        val maxCrossY = (metrics.heightPixels - halfPx * 2f).coerceAtLeast(0f)
+        exactCrossX = ((activePt?.x ?: (metrics.widthPixels / 2f)) - halfPx).coerceIn(0f, maxCrossX)
+        exactCrossY = ((activePt?.y ?: (metrics.heightPixels * 0.45f)) - halfPx).coerceIn(0f, maxCrossY)
+
         val cParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -92,8 +99,8 @@ class OverlayManager(private val context: Context) {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = ((activePt?.x ?: 540f) - halfPx).roundToInt().coerceAtLeast(0)
-            y = ((activePt?.y ?: 1300f) - halfPx).roundToInt().coerceAtLeast(0)
+            x = exactCrossX.roundToInt()
+            y = exactCrossY.roundToInt()
         }
         crossParams = cParams
 
@@ -111,6 +118,9 @@ class OverlayManager(private val context: Context) {
                         RushController.update { it.copy(activeSlot = slot) }
                         moveCrosshairToSlot(slot)
                     },
+                    onNudge = { dxPx, dyPx ->
+                        nudgeCrosshair(dxPx, dyPx)
+                    },
                     onHideOverlay = {
                         RushController.update { it.copy(isOverlayVisible = false, isRunning = false) }
                     }
@@ -124,12 +134,7 @@ class OverlayManager(private val context: Context) {
             setContent {
                 CrosshairTarget(
                     onMove = { dx, dy ->
-                        cParams.x = (cParams.x + dx).coerceAtLeast(0)
-                        cParams.y = (cParams.y + dy).coerceAtLeast(0)
-                        runCatching { windowManager.updateViewLayout(this, cParams) }
-                        val centerX = cParams.x + halfPx
-                        val centerY = cParams.y + halfPx
-                        RushController.setPoint(RushController.state.value.activeSlot, centerX, centerY)
+                        applyCrosshairDelta(dx, dy)
                     }
                 )
             }
@@ -170,14 +175,42 @@ class OverlayManager(private val context: Context) {
         }
     }
 
+    private fun applyCrosshairDelta(dx: Float, dy: Float) {
+        val cView = crosshairView ?: return
+        val cParams = crossParams ?: return
+        val metrics = context.resources.displayMetrics
+        val maxCrossX = (metrics.widthPixels - halfPx * 2f).coerceAtLeast(0f)
+        val maxCrossY = (metrics.heightPixels - halfPx * 2f).coerceAtLeast(0f)
+
+        exactCrossX = (exactCrossX + dx).coerceIn(0f, maxCrossX)
+        exactCrossY = (exactCrossY + dy).coerceIn(0f, maxCrossY)
+        cParams.x = exactCrossX.roundToInt()
+        cParams.y = exactCrossY.roundToInt()
+
+        runCatching { windowManager.updateViewLayout(cView, cParams) }
+        val centerX = exactCrossX + halfPx
+        val centerY = exactCrossY + halfPx
+        RushController.setPoint(RushController.state.value.activeSlot, centerX, centerY)
+    }
+
+    private fun nudgeCrosshair(dxPx: Float, dyPx: Float) {
+        if (RushController.state.value.isCrosshairLocked) return
+        applyCrosshairDelta(dxPx, dyPx)
+    }
+
     private fun moveCrosshairToSlot(slot: TargetSlot) {
         val cView = crosshairView ?: return
         val cParams = crossParams ?: return
+        val metrics = context.resources.displayMetrics
+        val maxCrossX = (metrics.widthPixels - halfPx * 2f).coerceAtLeast(0f)
+        val maxCrossY = (metrics.heightPixels - halfPx * 2f).coerceAtLeast(0f)
         val st = RushController.state.value
         val pt = if (slot == TargetSlot.STEP_1) st.step1.point else st.step2.point
         if (pt != null) {
-            cParams.x = (pt.x - halfPx).roundToInt().coerceAtLeast(0)
-            cParams.y = (pt.y - halfPx).roundToInt().coerceAtLeast(0)
+            exactCrossX = (pt.x - halfPx).coerceIn(0f, maxCrossX)
+            exactCrossY = (pt.y - halfPx).coerceIn(0f, maxCrossY)
+            cParams.x = exactCrossX.roundToInt()
+            cParams.y = exactCrossY.roundToInt()
             runCatching { windowManager.updateViewLayout(cView, cParams) }
         }
     }
@@ -205,6 +238,7 @@ class OverlayManager(private val context: Context) {
 private fun OverlayPanel(
     onDrag: (Int, Int) -> Unit,
     onSelectSlot: (TargetSlot) -> Unit,
+    onNudge: (Float, Float) -> Unit,
     onHideOverlay: () -> Unit
 ) {
     val state by RushController.state.collectAsState()
@@ -282,6 +316,29 @@ private fun OverlayPanel(
                 )
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    "←" to (-1f to 0f),
+                    "→" to (1f to 0f),
+                    "↑" to (0f to -1f),
+                    "↓" to (0f to 1f)
+                ).forEach { (arrow, delta) ->
+                    OutlinedButton(
+                        onClick = { onNudge(delta.first, delta.second) },
+                        enabled = !state.isCrosshairLocked,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(26.dp)
+                    ) {
+                        Text(arrow, fontSize = 12.sp)
+                    }
+                }
+            }
+
             Button(
                 onClick = {
                     if (state.isRunning) {
@@ -306,7 +363,7 @@ private fun OverlayPanel(
 
 @Composable
 private fun CrosshairTarget(
-    onMove: (Int, Int) -> Unit
+    onMove: (Float, Float) -> Unit
 ) {
     val state by RushController.state.collectAsState()
     val locked = state.isCrosshairLocked
@@ -320,7 +377,7 @@ private fun CrosshairTarget(
                 if (!locked) {
                     detectDragGestures { change, dragAmount ->
                         change.consume()
-                        onMove(dragAmount.x.roundToInt(), dragAmount.y.roundToInt())
+                        onMove(dragAmount.x, dragAmount.y)
                     }
                 }
             }
