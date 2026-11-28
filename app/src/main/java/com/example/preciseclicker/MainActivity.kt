@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
         RushController.update {
             it.copy(
                 hasOverlayPermission = canOverlay,
-                isAccessibilityConnected = serviceEnabled
+                isAccessibilityServiceEnabled = serviceEnabled
             )
         }
     }
@@ -104,7 +104,10 @@ class MainActivity : ComponentActivity() {
             context.contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
-        return enabledServices.split(':').any { it.equals("${context.packageName}/.service.ClickAccessibilityService", ignoreCase = true) || it.contains(context.packageName, ignoreCase = true) }
+        return enabledServices.split(':').any {
+            it.equals("${context.packageName}/.service.ClickAccessibilityService", ignoreCase = true) ||
+                it.contains(context.packageName, ignoreCase = true)
+        }
     }
 
     private fun installCrashLogger(context: Context) {
@@ -178,7 +181,7 @@ private fun MainScreen(
         Text("状态: ${state.statusText}", style = MaterialTheme.typography.titleMedium)
 
         Text(
-            text = "悬浮窗: ${if (state.hasOverlayPermission) "已授权" else "未授权"} | 无障碍: ${if (state.isAccessibilityConnected) "已连接" else "未连接"}",
+            text = "悬浮窗: ${if (state.hasOverlayPermission) "已授权" else "未授权"} | 无障碍: ${if (state.isAccessibilityServiceEnabled) "已连接" else "未连接"}",
             style = MaterialTheme.typography.bodyMedium
         )
 
@@ -261,7 +264,7 @@ private fun MainScreen(
         ) {
             OutlinedButton(
                 onClick = {
-                    RushController.clearStep2()
+                    RushController.update { it.copy(step2 = it.step2.copy(point = null)) }
                 },
                 modifier = Modifier.weight(1f)
             ) {
