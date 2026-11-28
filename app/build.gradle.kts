@@ -16,10 +16,6 @@ android {
         versionName = "1.0"
     }
 
-    androidResources {
-        localeFilters += listOf("zh-rCN", "en")
-    }
-
     splits {
         abi {
             isEnable = true
