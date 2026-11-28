@@ -65,7 +65,7 @@ class OverlayManager(private val context: Context) {
         lifecycleOwner = owner
 
         val metrics = context.resources.displayMetrics
-        halfPx = (56.dp.value * metrics.density) / 2f
+        halfPx = (80.dp.value * metrics.density) / 2f
 
         val panelParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -86,10 +86,10 @@ class OverlayManager(private val context: Context) {
             stateNow.step2.point
         } ?: stateNow.step1.point
 
-        val maxCrossX = (metrics.widthPixels - halfPx * 2f).coerceAtLeast(0f)
-        val maxCrossY = (metrics.heightPixels - halfPx * 2f).coerceAtLeast(0f)
-        exactCrossX = ((activePt?.x ?: (metrics.widthPixels / 2f)) - halfPx).coerceIn(0f, maxCrossX)
-        exactCrossY = ((activePt?.y ?: (metrics.heightPixels * 0.45f)) - halfPx).coerceIn(0f, maxCrossY)
+        val (minX, maxX, minY, maxY) = getCrosshairBounds(metrics.widthPixels, metrics.heightPixels)
+
+        exactCrossX = ((activePt?.x ?: (metrics.widthPixels / 2f)) - halfPx).coerceIn(minX, maxX)
+        exactCrossY = ((activePt?.y ?: (metrics.heightPixels * 0.45f)) - halfPx).coerceIn(minY, maxY)
 
         val cParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -110,8 +110,8 @@ class OverlayManager(private val context: Context) {
             setContent {
                 OverlayPanel(
                     onDrag = { dx, dy ->
-                        panelParams.x = (panelParams.x + dx).coerceAtLeast(0)
-                        panelParams.y = (panelParams.y + dy).coerceAtLeast(0)
+                        panelParams.x = (panelParams.x + dx).coerceIn(-200, metrics.widthPixels + 100)
+                        panelParams.y = (panelParams.y + dy).coerceIn(-120, metrics.heightPixels + 100)
                         runCatching { windowManager.updateViewLayout(this, panelParams) }
                     },
                     onSelectSlot = { slot ->
@@ -175,21 +175,28 @@ class OverlayManager(private val context: Context) {
         }
     }
 
+    private fun getCrosshairBounds(widthPx: Int, heightPx: Int): FloatArray {
+        val minX = -halfPx
+        val minY = -halfPx
+        val maxX = (widthPx - halfPx).coerceAtLeast(minX)
+        val maxY = (heightPx - halfPx).coerceAtLeast(minY)
+        return floatArrayOf(minX, maxX, minY, maxY)
+    }
+
     private fun applyCrosshairDelta(dx: Float, dy: Float) {
         val cView = crosshairView ?: return
         val cParams = crossParams ?: return
         val metrics = context.resources.displayMetrics
-        val maxCrossX = (metrics.widthPixels - halfPx * 2f).coerceAtLeast(0f)
-        val maxCrossY = (metrics.heightPixels - halfPx * 2f).coerceAtLeast(0f)
+        val (minX, maxX, minY, maxY) = getCrosshairBounds(metrics.widthPixels, metrics.heightPixels)
 
-        exactCrossX = (exactCrossX + dx).coerceIn(0f, maxCrossX)
-        exactCrossY = (exactCrossY + dy).coerceIn(0f, maxCrossY)
+        exactCrossX = (exactCrossX + dx).coerceIn(minX, maxX)
+        exactCrossY = (exactCrossY + dy).coerceIn(minY, maxY)
         cParams.x = exactCrossX.roundToInt()
         cParams.y = exactCrossY.roundToInt()
 
         runCatching { windowManager.updateViewLayout(cView, cParams) }
-        val centerX = exactCrossX + halfPx
-        val centerY = exactCrossY + halfPx
+        val centerX = (exactCrossX + halfPx).coerceAtLeast(0f)
+        val centerY = (exactCrossY + halfPx).coerceAtLeast(0f)
         RushController.setPoint(RushController.state.value.activeSlot, centerX, centerY)
     }
 
@@ -202,13 +209,12 @@ class OverlayManager(private val context: Context) {
         val cView = crosshairView ?: return
         val cParams = crossParams ?: return
         val metrics = context.resources.displayMetrics
-        val maxCrossX = (metrics.widthPixels - halfPx * 2f).coerceAtLeast(0f)
-        val maxCrossY = (metrics.heightPixels - halfPx * 2f).coerceAtLeast(0f)
+        val (minX, maxX, minY, maxY) = getCrosshairBounds(metrics.widthPixels, metrics.heightPixels)
         val st = RushController.state.value
         val pt = if (slot == TargetSlot.STEP_1) st.step1.point else st.step2.point
         if (pt != null) {
-            exactCrossX = (pt.x - halfPx).coerceIn(0f, maxCrossX)
-            exactCrossY = (pt.y - halfPx).coerceIn(0f, maxCrossY)
+            exactCrossX = (pt.x - halfPx).coerceIn(minX, maxX)
+            exactCrossY = (pt.y - halfPx).coerceIn(minY, maxY)
             cParams.x = exactCrossX.roundToInt()
             cParams.y = exactCrossY.roundToInt()
             runCatching { windowManager.updateViewLayout(cView, cParams) }
@@ -256,7 +262,7 @@ private fun OverlayPanel(
         color = Color(0xEC12151C),
         contentColor = Color.White,
         modifier = Modifier
-            .widthIn(min = 228.dp, max = 300.dp)
+            .widthIn(min = 236.dp, max = 300.dp)
             .pointerInput(Unit) {
                 detectDragGestures { change, dragAmount ->
                     change.consume()
@@ -281,7 +287,7 @@ private fun OverlayPanel(
                 TextButton(
                     onClick = onHideOverlay,
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.height(24.dp)
+                    modifier = Modifier.height(26.dp)
                 ) {
                     Text("收起", fontSize = 11.sp, color = Color(0xFFCBD5E1))
                 }
@@ -300,7 +306,7 @@ private fun OverlayPanel(
                         label = {
                             Text(if (slot == TargetSlot.STEP_1) "点1" else "点2", fontSize = 11.sp)
                         },
-                        modifier = Modifier.height(28.dp)
+                        modifier = Modifier.height(30.dp)
                     )
                 }
 
@@ -312,19 +318,19 @@ private fun OverlayPanel(
                     label = {
                         Text(if (state.isCrosshairLocked) "已锁" else "解锁", fontSize = 11.sp)
                     },
-                    modifier = Modifier.height(28.dp)
+                    modifier = Modifier.height(30.dp)
                 )
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 listOf(
-                    "←" to (-1f to 0f),
-                    "→" to (1f to 0f),
-                    "↑" to (0f to -1f),
-                    "↓" to (0f to 1f)
+                    "←" to (-2f to 0f),
+                    "→" to (2f to 0f),
+                    "↑" to (0f to -2f),
+                    "↓" to (0f to 2f)
                 ).forEach { (arrow, delta) ->
                     OutlinedButton(
                         onClick = { onNudge(delta.first, delta.second) },
@@ -332,9 +338,13 @@ private fun OverlayPanel(
                         contentPadding = PaddingValues(0.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(26.dp)
+                            .height(32.dp)
                     ) {
-                        Text(arrow, fontSize = 12.sp)
+                        Text(
+                            text = arrow,
+                            fontSize = 14.sp,
+                            color = if (!state.isCrosshairLocked) Color.White else Color(0xFF64748B)
+                        )
                     }
                 }
             }
@@ -367,12 +377,12 @@ private fun CrosshairTarget(
 ) {
     val state by RushController.state.collectAsState()
     val locked = state.isCrosshairLocked
-    val pt = if (state.activeSlot == TargetSlot.STEP_1) state.step1.point else state.step2.point
+    val isStep1 = state.activeSlot == TargetSlot.STEP_1
+    val pt = if (isStep1) state.step1.point else state.step2.point
 
     Box(
-        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(56.dp)
+            .size(80.dp)
             .pointerInput(locked) {
                 if (!locked) {
                     detectDragGestures { change, dragAmount ->
@@ -384,7 +394,8 @@ private fun CrosshairTarget(
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(40.dp)
+                .align(Alignment.Center)
                 .border(
                     width = 2.dp,
                     color = if (locked) Color(0xFF38BDF8) else Color(0xFFFF4D4F),
@@ -397,18 +408,20 @@ private fun CrosshairTarget(
         )
         Box(
             modifier = Modifier
-                .size(6.dp)
+                .size(7.dp)
+                .align(Alignment.Center)
                 .background(Color.Yellow, CircleShape)
         )
         if (pt != null) {
+            val tag = if (isStep1) "1" else "2"
             Text(
-                text = "${pt.x.toInt()},${pt.y.toInt()}",
+                text = "$tag:${pt.x.toInt()},${pt.y.toInt()}",
                 fontSize = 9.sp,
                 color = Color.White,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .background(Color(0xAA000000), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 3.dp)
+                    .background(Color(0xCC000000), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
             )
         }
     }
