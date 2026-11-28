@@ -31,6 +31,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
 
     private lateinit var overlayManager: OverlayManager
+    private val accessibilityConnectedState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installCrashLogger(applicationContext)
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 MainScreen(
                     overlayManager = overlayManager,
+                    accessibilityConnected = accessibilityConnectedState.value,
                     onRequestOverlayPermission = { openOverlayPermission() },
                     onRequestAccessibilityPermission = { openAccessibilitySettings() }
                 )
@@ -64,11 +66,9 @@ class MainActivity : ComponentActivity() {
     private fun refreshPermissionState() {
         val canOverlay = Settings.canDrawOverlays(this)
         val serviceEnabled = isAccessibilityServiceEnabled(this)
+        accessibilityConnectedState.value = serviceEnabled
         RushController.update {
-            it.copy(
-                hasOverlayPermission = canOverlay,
-                isAccessibilityServiceEnabled = serviceEnabled
-            )
+            it.copy(hasOverlayPermission = canOverlay)
         }
     }
 
@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MainScreen(
     overlayManager: OverlayManager,
+    accessibilityConnected: Boolean,
     onRequestOverlayPermission: () -> Unit,
     onRequestAccessibilityPermission: () -> Unit
 ) {
@@ -181,7 +182,7 @@ private fun MainScreen(
         Text("状态: ${state.statusText}", style = MaterialTheme.typography.titleMedium)
 
         Text(
-            text = "悬浮窗: ${if (state.hasOverlayPermission) "已授权" else "未授权"} | 无障碍: ${if (state.isAccessibilityServiceEnabled) "已连接" else "未连接"}",
+            text = "悬浮窗: ${if (state.hasOverlayPermission) "已授权" else "未授权"} | 无障碍: ${if (accessibilityConnected) "已连接" else "未连接"}",
             style = MaterialTheme.typography.bodyMedium
         )
 
